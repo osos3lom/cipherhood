@@ -13,7 +13,10 @@ import { deserialize, readFileB64, serialize } from './util';
 import { initBrowserVault, subscribeVault } from './vault';
 
 initBrowserVault();
-subscribeVault(() => useStore.getState().bumpVault());
+subscribeVault((ev) => {
+  // Purge live canvas results immediately on delete/wipe/cross-tab sync; never flash canvas on save/rename.
+  useStore.getState().bumpVault(ev === 'delete' || ev === 'wipe' || ev === 'sync');
+});
 
 const STORAGE_KEY = 'cipherhood.flow.v1';
 const PREFS_KEY = 'cipherhood.prefs.v1';

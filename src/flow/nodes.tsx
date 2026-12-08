@@ -1,6 +1,6 @@
-import { memo, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { Handle, type NodeProps, Position } from '@xyflow/react';
-import { BookmarkPlus, Check, Copy, Download, Eye, EyeOff, FileUp, GitMerge, Power, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import { BookmarkCheck, BookmarkPlus, Check, Copy, Download, Eye, EyeOff, FileUp, GitMerge, Power, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { Glass } from '../components/Glass';
 import { CAT, OPS, SEMANTIC_COLORS, defaultArgs, roleOfOp } from '../engine/registry';
 import type { ArgDef } from '../engine/types';
@@ -11,7 +11,7 @@ import { type CHNode, useStore, useT } from '../store';
 import { S } from '../i18n/strings';
 import { BundleCard, useImageUrl, viewOf } from './view';
 import { copyTextSafe, downloadBytes, fmtBytes, readFileB64 } from '../util';
-import { saveVaultKey } from '../vault';
+import { findVaultKeyByPublicKey, listVaultKeys, saveVaultKey, subscribeVault, type VaultMeta } from '../vault';
 
 const KEYGEN_OPS = new Set(['pqc_kem_keygen', 'pqc_sig_keygen', 'aes_keygen']);
 
@@ -114,6 +114,32 @@ export function ArgField({ def, value, onChange }: { def: ArgDef; value: unknown
     <label className="ch-field">
       <span>{t(def.label)}</span>
       {input}
+    </label>
+  );
+}
+
+function VaultKeySelect({ def, value, onChange }: { def: ArgDef; value: unknown; onChange: (v: unknown) => void }) {
+  const t = useT();
+  const [keys, setKeys] = useState<VaultMeta[]>(() => listVaultKeys());
+  useEffect(() => subscribeVault(() => setKeys(listVaultKeys())), []);
+  const v = String(value ?? '');
+  const hasCurrent = !v || keys.some((k) => k.id === v);
+  return (
+    <label className="ch-field">
+      <span>{t(def.label)}</span>
+      <select className="nodrag" value={v} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{t(S.vaultSelectKey)}</option>
+        {!hasCurrent && (
+          <option value={v}>
+            {v} {t(S.vaultKeyMissing)}
+          </option>
+        )}
+        {keys.map((k) => (
+          <option key={k.id} value={k.id}>
+            {k.label} · {k.alg}
+          </option>
+        ))}
+      </select>
     </label>
   );
 }
@@ -222,21 +248,30 @@ export const OpNode = memo(function OpNode({ id, data, selected }: NodeProps<CHN
   const remove = useStore((s) => s.removeNode);
   const regenerate = useStore((s) => s.regenerateNode);
   const toast = useStore((s) => s.toast);
+  const vaultRev = useStore((s) => s.vaultRev);
   const res = useStore((s) => s.results[id]);
   const status = res?.status;
   const op = Object.prototype.hasOwnProperty.call(OPS, d.opId) ? OPS[d.opId] : undefined;
+  const bundle = useMemo(() => (res?.status === 'ok' && res.bytes ? parseBundle(res.bytes) : null), [res]);
+  const alreadySaved = useMemo(
+    () => (bundle && (bundle.kind === 'kem-keypair' || bundle.kind === 'sig-keypair') ? !!findVaultKeyByPublicKey(bundle.publicKey) : false),
+    [bundle, vaultRev],
+  );
   if (!op) return <div className="ch-node op err">?</div>;
   const cat = CAT[op.category];
   const args = { ...defaultArgs(op), ...d.args };
   const role = roleOfOp(d.opId, args);
   const roleColor = SEMANTIC_COLORS[role];
   const other = lang === 'ar' ? 'en' : 'ar';
-  const bundle = res?.status === 'ok' && res.bytes ? parseBundle(res.bytes) : null;
   const canSaveVault = !!bundle && (bundle.kind === 'kem-keypair' || bundle.kind === 'sig-keypair') && d.opId !== 'pqc_vault_key';
   const isKeygen = KEYGEN_OPS.has(d.opId);
 
   const saveToVault = async () => {
     if (!bundle) return;
+    if (alreadySaved) {
+      toast(S.vaultAlreadySaved);
+      return;
+    }
     try {
       await saveVaultKey(bundle);
       toast(S.vaultSaved);
@@ -271,8 +306,12 @@ export const OpNode = memo(function OpNode({ id, data, selected }: NodeProps<CHN
             </button>
           )}
           {canSaveVault && (
-            <button className="nodrag ib" title={t(S.vaultSaveBtn)} onClick={saveToVault}>
-              <BookmarkPlus size={14} />
+            <button
+              className={`nodrag ib ${alreadySaved ? 'saved' : ''}`}
+              title={alreadySaved ? t(S.vaultAlreadySaved) : t(S.vaultSaveBtn)}
+              onClick={saveToVault}
+            >
+              {alreadySaved ? <BookmarkCheck size={14} /> : <BookmarkPlus size={14} />}
             </button>
           )}
           <button className={`nodrag ib ${d.disabled ? 'active' : ''}`} title={t(S.bypass)} onClick={() => update(id, { disabled: !d.disabled })}>
@@ -284,9 +323,13 @@ export const OpNode = memo(function OpNode({ id, data, selected }: NodeProps<CHN
         </header>
         {op.args.length > 0 && (
           <div className="ch-args">
-            {op.args.map((a) => (
-              <ArgField key={a.key} def={a} value={args[a.key]} onChange={(v) => update(id, { args: { ...d.args, [a.key]: v } })} />
-            ))}
+            {op.args.map((a) =>
+              d.opId === 'pqc_vault_key' && a.key === 'keyId' ? (
+                <VaultKeySelect key={a.key} def={a} value={args[a.key]} onChange={(v) => update(id, { args: { ...d.args, [a.key]: v } })} />
+              ) : (
+                <ArgField key={a.key} def={a} value={args[a.key]} onChange={(v) => update(id, { args: { ...d.args, [a.key]: v } })} />
+              ),
+            )}
           </div>
         )}
         <Status id={id} />

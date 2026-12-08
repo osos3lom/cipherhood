@@ -70,7 +70,7 @@ interface State {
   toast: (msg: L) => void;
   askConfirm: (p: ConfirmPrompt) => void;
   closeConfirm: () => void;
-  bumpVault: () => void;
+  bumpVault: (purgeResults?: boolean) => void;
   set: (p: Partial<State>) => void;
 }
 
@@ -296,7 +296,11 @@ export const useStore = create<State>((set, get) => ({
 
   askConfirm: (confirmPrompt) => set({ confirmPrompt }),
   closeConfirm: () => set({ confirmPrompt: null }),
-  bumpVault: () => set((s) => ({ vaultRev: s.vaultRev + 1, results: {} })),
+  bumpVault: (purgeResults = false) =>
+    set((s) => ({
+      vaultRev: s.vaultRev + 1,
+      ...(purgeResults ? { results: {} } : {}),
+    })),
 }));
 
 /** Fit-view padding that keeps nodes clear of the floating glass panels. */

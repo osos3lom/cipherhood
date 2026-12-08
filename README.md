@@ -119,7 +119,9 @@ Built with React 19, Vite, [React Flow](https://reactflow.dev), Zustand and [`@n
 
 ## Security notes
 
-- Cipherhood is a lab and teaching tool. For production keys use a vetted HSM/KMS; the in-browser PQC implementation is a pure-JavaScript library.
-- Key-generation nodes default to secure randomness. *Seed from input* is deterministic and meant only for reproducible demos and tests.
-- The inventory scanner matches patterns and certificate OIDs. Treat its output as a first-pass inventory, not an audit.
-- Share links embed your input text in the URL hash. Don't share links built from sensitive data.
+- **100% local & offline:** No external APIs, analytics, or CDN requests. Production builds inject a strict Content-Security-Policy (`connect-src 'none'; default-src 'self'; script-src 'self'; object-src 'none'`) and `no-referrer` policy. Serve locally over `http://localhost` / `http://127.0.0.1` or `https://` so browser WebCrypto (`crypto.subtle`) and IndexedDB are available.
+- **Encrypted in-browser Key Vault:** Generated PQC keypairs saved to the Key Vault are stored locally in browser storage with secret keys encrypted via `AES-256-GCM` (with metadata/public-key AAD) using a non-extractable WebCrypto wrapping key in `IndexedDB`. Flows reference saved keys by `keyId` only, so share links and JSON flow exports never carry private keys.
+- **Secret redaction & safe sharing:** Passphrases, raw symmetric/HMAC keys, and pasted PEM private keys / PQC secret bundles are automatically redacted from `localStorage` autosave, `#flow=` share links, and JSON flow exports. Opening a `#flow=` link requires explicit user confirmation before executing.
+- **Lab & testing scope:** Cipherhood is designed for local key generation, testing, and cryptography learning. For production HSM/KMS workloads, use dedicated hardware-backed key management.
+- **Deterministic seeding:** Key-generation nodes default to browser CSPRNG (`crypto.getRandomValues`). *Seed from input* derives deterministic seeds via domain-separated `HKDF-SHA-512` and is intended only for reproducible tests and demos.
+- **Inventory scanner:** Matches algorithm patterns and parses ASN.1 DER OIDs from PEM blocks; treat its report and CycloneDX 1.6 CBOM as a first-pass inventory, not a formal audit.

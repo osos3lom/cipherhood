@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom';
 import { useReactFlow } from '@xyflow/react';
 import {
+  Check,
   ChevronDown,
   Command,
   Copy,
@@ -15,6 +16,8 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
+  Plus,
   Search,
   Shield,
   ShieldAlert,
@@ -33,12 +36,13 @@ import { CATEGORIES, OPS, SEMANTIC_COLORS, type SemanticRole, colorOfOp, default
 import type { OpDef } from '../engine/types';
 import * as B from '../engine/bytes';
 import { type MagicResult, magic } from '../engine/magic';
+import { runOp } from '../engine/run';
 import { fitPadding, useStore, useT, type GlassMode } from '../store';
 import { PQC_DEADLINES, S, UPGRADES } from '../i18n/strings';
 import { GROUPS, TEMPLATES, buildTemplate } from '../templates';
 import { MAX_IMPORT_JSON_BYTES, copyTextSafe, decodeShare, deserialize, downloadBytes, encodeShare, serialize } from '../util';
-import { BUNDLE_TAG, KEMS, SIGS } from '../engine/ops/pqc';
-import { type VaultMeta, deleteVaultKey, isVaultSessionOnly, listVaultKeys, subscribeVault, wipeVault } from '../vault';
+import { BUNDLE_TAG, KEMS, SIGS, parseBundle } from '../engine/ops/pqc';
+import { type VaultMeta, deleteVaultKey, isVaultSessionOnly, listVaultKeys, renameVaultKey, saveVaultKey, subscribeVault, wipeVault } from '../vault';
 
 const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -132,11 +136,21 @@ export function TopBar() {
   );
 }
 
+const ALL_VAULT_ALGS = [
+  ...Object.keys(KEMS).map((alg) => ({ alg, opId: 'pqc_kem_keygen' as const, kind: 'KEM' })),
+  ...Object.keys(SIGS).map((alg) => ({ alg, opId: 'pqc_sig_keygen' as const, kind: 'SIG' })),
+];
+
 function VaultMenu() {
   const t = useT();
   const lang = useStore((s) => s.lang);
   const [open, setOpen] = useState(false);
   const [keys, setKeys] = useState<VaultMeta[]>(() => listVaultKeys());
+  const [genAlg, setGenAlg] = useState('ML-KEM-768');
+  const [genLabel, setGenLabel] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -148,8 +162,14 @@ function VaultMenu() {
       const tgt = e.target as Node;
       if (ref.current?.contains(tgt) || menuRef.current?.contains(tgt)) return;
       setOpen(false);
+      setEditingId(null);
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        setEditingId(null);
+      }
+    };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', esc);
     return () => {
@@ -158,19 +178,58 @@ function VaultMenu() {
     };
   }, []);
 
+  const quickGenerate = async () => {
+    if (busy) return;
+    const spec = ALL_VAULT_ALGS.find((x) => x.alg === genAlg) ?? ALL_VAULT_ALGS[0];
+    setBusy(true);
+    try {
+      const raw = await runOp(spec.opId, new Uint8Array(), { alg: spec.alg, seed: 'random' }, lang);
+      const bundle = parseBundle(raw);
+      if (!bundle) throw new Error('Invalid bundle');
+      await saveVaultKey(bundle, genLabel);
+      setGenLabel('');
+      useStore.getState().toast(S.vaultSaved);
+    } catch {
+      useStore.getState().toast(S.vaultSaveFail);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const useKey = (keyId: string, view: 'keypair' | 'public') => {
     useStore.getState().addVaultKeyNode(keyId, view);
     setOpen(false);
   };
 
-  const copyPub = async (k: VaultMeta) => {
-    const pubBundle = JSON.stringify(
+  const pubBundleJson = (k: VaultMeta) =>
+    JSON.stringify(
       { $ch: BUNDLE_TAG, kind: k.kind === 'kem-keypair' ? 'kem-public' : 'sig-public', alg: k.alg, std: k.std, publicKey: k.publicKey },
       null,
       2,
     );
-    const ok = await copyTextSafe(pubBundle);
+
+  const copyPub = async (k: VaultMeta) => {
+    const ok = await copyTextSafe(pubBundleJson(k));
     useStore.getState().toast(ok ? S.copied : S.copyFail);
+  };
+
+  const downloadPub = (k: VaultMeta) => {
+    const slug = k.alg.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    downloadBytes(pubBundleJson(k), `${slug}-${k.id}-public.json`, 'application/json');
+  };
+
+  const confirmDelete = (k: VaultMeta) => {
+    setOpen(false);
+    useStore.getState().askConfirm({
+      msg: S.vaultDeleteConfirm,
+      danger: true,
+      onConfirm: () => deleteVaultKey(k.id),
+    });
+  };
+
+  const commitRename = (keyId: string) => {
+    if (editLabel.trim()) renameVaultKey(keyId, editLabel);
+    setEditingId(null);
   };
 
   const wipe = () => {
@@ -185,6 +244,12 @@ function VaultMenu() {
     });
   };
 
+  const effectiveW = typeof window !== 'undefined' ? Math.min(456, window.innerWidth - 24) : 456;
+  const menuLeft =
+    anchor && typeof window !== 'undefined'
+      ? Math.max(12, Math.min(lang === 'ar' ? anchor.left : anchor.right - effectiveW, window.innerWidth - effectiveW - 12))
+      : 12;
+
   return (
     <div className="menu-wrap" ref={ref}>
       <button
@@ -193,6 +258,7 @@ function VaultMenu() {
           setAnchor(e.currentTarget.getBoundingClientRect());
           setOpen(!open);
         }}
+        aria-label={t(S.vault)}
         title={t(S.vaultSub)}
       >
         <KeyRound size={16} />
@@ -203,12 +269,7 @@ function VaultMenu() {
       {open &&
         anchor &&
         createPortal(
-          <Glass
-            ref={menuRef}
-            className="menu vault-menu"
-            strong
-            style={lang === 'ar' ? { left: Math.max(12, anchor.left) } : { left: Math.max(12, Math.min(anchor.right - 440, window.innerWidth - 452)) }}
-          >
+          <Glass ref={menuRef} className="menu vault-menu" strong style={{ left: menuLeft, width: effectiveW }}>
             <div className="menu-group">
               <div className="menu-title">
                 <Shield size={13} />
@@ -217,6 +278,30 @@ function VaultMenu() {
               </div>
               <div className="vault-sub">{t(S.vaultSub)}</div>
               {isVaultSessionOnly() && <div className="vault-warn">{t(S.vaultSessionWarn)}</div>}
+
+              <div className="vault-gen">
+                <div className="vault-gen-row">
+                  <select value={genAlg} onChange={(e) => setGenAlg(e.target.value)} aria-label="Algorithm">
+                    {ALL_VAULT_ALGS.map((x) => (
+                      <option key={x.alg} value={x.alg}>
+                        {x.alg} ({x.kind})
+                      </option>
+                    ))}
+                  </select>
+                  <button className="va-btn primary" onClick={quickGenerate} disabled={busy}>
+                    <Plus size={13} /> {t(S.vaultGenerate)}
+                  </button>
+                </div>
+                <input
+                  value={genLabel}
+                  onChange={(e) => setGenLabel(e.target.value)}
+                  placeholder={t(S.vaultLabelPh)}
+                  dir="auto"
+                  maxLength={64}
+                  onKeyDown={(e) => e.key === 'Enter' && void quickGenerate()}
+                />
+              </div>
+
               {keys.length === 0 ? (
                 <div className="empty">{t(S.vaultEmpty)}</div>
               ) : (
@@ -224,12 +309,46 @@ function VaultMenu() {
                   {keys.map((k) => (
                     <div key={k.id} className="vault-item">
                       <div className="vault-head">
-                        <b>{k.alg}</b>
-                        <span className="chip">{k.kind === 'kem-keypair' ? 'KEM' : 'SIG'}</span>
-                        {k.std && <span className="chip dim">{k.std}</span>}
+                        {editingId === k.id ? (
+                          <div className="vault-edit">
+                            <input
+                              autoFocus
+                              value={editLabel}
+                              onChange={(e) => setEditLabel(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitRename(k.id);
+                                if (e.key === 'Escape') setEditingId(null);
+                              }}
+                              onBlur={() => commitRename(k.id)}
+                              maxLength={64}
+                              dir="auto"
+                            />
+                            <button className="va-btn icon" onMouseDown={(e) => e.preventDefault()} onClick={() => commitRename(k.id)}>
+                              <Check size={12} />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <b className="vault-label" dir="auto">
+                              {k.label}
+                            </b>
+                            <button
+                              className="ib"
+                              title={t(S.vaultRename)}
+                              onClick={() => {
+                                setEditingId(k.id);
+                                setEditLabel(k.label);
+                              }}
+                            >
+                              <Pencil size={11} />
+                            </button>
+                          </>
+                        )}
+                        <span className="chip">{k.alg}</span>
+                        <span className="chip dim">{k.kind === 'kem-keypair' ? 'KEM' : 'SIG'}</span>
                       </div>
                       <div className="vault-fp" dir="ltr">
-                        {k.id} · sha256:{k.fingerprint}
+                        {k.id} · sha256:{k.fingerprint} · {new Date(k.createdAt).toLocaleDateString(lang === 'ar' ? 'ar-SA' : 'en')}
                       </div>
                       <div className="vault-actions">
                         <button className="va-btn" onClick={() => useKey(k.id, 'keypair')}>
@@ -241,7 +360,10 @@ function VaultMenu() {
                         <button className="va-btn icon" title={t(S.vaultCopyPub)} onClick={() => copyPub(k)}>
                           <Copy size={12} />
                         </button>
-                        <button className="va-btn icon danger" title={t(S.vaultDelete)} onClick={() => deleteVaultKey(k.id)}>
+                        <button className="va-btn icon" title={t(S.vaultDownloadPub)} onClick={() => downloadPub(k)}>
+                          <Download size={12} />
+                        </button>
+                        <button className="va-btn icon danger" title={t(S.vaultDelete)} onClick={() => confirmDelete(k)}>
                           <Trash2 size={12} />
                         </button>
                       </div>
@@ -316,7 +438,7 @@ function TemplatesMenu() {
           ref={menuRef}
           className="menu"
           strong
-          style={lang === 'ar' ? { left: Math.max(12, anchor.left) } : { left: Math.max(12, Math.min(anchor.right - 420, window.innerWidth - 432)) }}
+          style={{ left: Math.max(12, Math.min(lang === 'ar' ? anchor.left : anchor.right - 420, window.innerWidth - 432)) }}
         >
           {(Object.keys(GROUPS) as (keyof typeof GROUPS)[]).map((g) => (
             <div key={g} className={`menu-group g-${g}`}>

@@ -249,7 +249,7 @@ body[data-theme='dark'] .aurora-pattern {
 .lg.lg-strong > .lg-fx { filter: url(#lg-refract-strong); }
 /* Neutral white glass for ambient panels; denser frost for overlays so typography always stays crisp. */
 .lg.palette, .lg.inspector, .lg.topbar, .lg.dock { --lg-tint: var(--lg-panel-tint); }
-.lg.menu, .lg.cmd, .lg.toast { --lg-blur: 28px; --lg-tint: var(--lg-overlay-tint); }
+.lg.menu, .lg.cmd, .lg.toast, .lg.confirm-card { --lg-blur: 28px; --lg-tint: var(--lg-overlay-tint); }
 .lg > .lg-tint {
   position: absolute;
   inset: 0;
@@ -852,7 +852,7 @@ body[data-glass='solid'] .lg > .lg-tint {
 
 @media (max-width: 1100px) {
   .inspector { width: 280px; }
-  .tb span { display: none; }
+  .tb span:not(.count) { display: none; }
   .brand span { display: none; }
 }
 @media (max-width: 760px) {
@@ -873,8 +873,58 @@ body[data-glass='solid'] .lg > .lg-tint {
   min-width: 0;
 }
 .vault-menu {
-  width: 440px;
+  width: 456px;
   max-width: calc(100vw - 24px);
+  overflow-y: visible;
+}
+.vault-gen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--field-bg);
+  border: 1px solid var(--field-border);
+}
+.vault-gen-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.vault-gen select,
+.vault-gen input,
+.vault-edit input {
+  flex: 1;
+  min-width: 0;
+  font: 12px var(--sans);
+  color: var(--fg);
+  background: var(--field-bg-focus);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.vault-gen select option {
+  background: var(--option-bg);
+  color: var(--fg);
+}
+.vault-label {
+  font-size: 13px;
+  color: var(--fg);
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 120px;
+}
+.ib.saved {
+  color: var(--color-decrypt-ink);
 }
 .vault-sub {
   font-size: 11.5px;
@@ -920,6 +970,7 @@ body[data-glass='solid'] .lg > .lg-tint {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--fg-dim);
+  padding-inline: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

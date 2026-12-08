@@ -35,9 +35,11 @@ interface StoredVaultEntry extends VaultMeta {
   encSecret: { iv: string; ct: string };
 }
 
-const listeners = new Set<() => void>();
-const notify = () => listeners.forEach((fn) => fn());
-export function subscribeVault(fn: () => void): () => void {
+export type VaultEvent = 'save' | 'rename' | 'delete' | 'wipe' | 'sync';
+
+const listeners = new Set<(ev: VaultEvent) => void>();
+const notify = (ev: VaultEvent) => listeners.forEach((fn) => fn(ev));
+export function subscribeVault(fn: (ev: VaultEvent) => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
@@ -174,6 +176,32 @@ export function listVaultKeys(): VaultMeta[] {
   });
 }
 
+export function findVaultKeyByPublicKey(publicKey: string | undefined): VaultMeta | null {
+  if (!publicKey) return null;
+  const hit = readEntries().find((e) => e.publicKey === publicKey);
+  if (!hit) return null;
+  const { encSecret: _enc, ...meta } = hit;
+  void _enc;
+  return meta;
+}
+
+export function renameVaultKey(keyId: string, label: string): void {
+  const clean = label.trim().slice(0, 64);
+  if (!clean) return;
+  const sess = sessionEntries.get(keyId);
+  if (sess) {
+    sess.label = clean;
+    notify('rename');
+    return;
+  }
+  const existing = readEntries().filter((e) => !e.sessionOnly);
+  const idx = existing.findIndex((e) => e.id === keyId);
+  if (idx < 0) return;
+  existing[idx] = { ...existing[idx], label: clean };
+  writePersistentEntries(existing);
+  notify('rename');
+}
+
 export async function saveVaultKey(bundle: Bundle, label?: string): Promise<VaultMeta> {
   if (bundle.$ch !== BUNDLE_TAG) throw new Error('Not a Cipherhood PQC bundle');
   if (bundle.kind !== 'kem-keypair' && bundle.kind !== 'sig-keypair') {
@@ -181,6 +209,14 @@ export async function saveVaultKey(bundle: Bundle, label?: string): Promise<Vaul
   }
   if (!bundle.alg || !bundle.publicKey || !bundle.secretKey) {
     throw new Error('Bundle is missing alg, publicKey, or secretKey');
+  }
+
+  // Deduplicate identical keypairs (same alg + publicKey) so double-clicking Save stays idempotent.
+  const existingMatch = readEntries().find((e) => e.alg === bundle.alg && e.publicKey === bundle.publicKey);
+  if (existingMatch) {
+    const { encSecret: _enc, ...meta } = existingMatch;
+    void _enc;
+    return meta;
   }
 
   const { key: master, sessionOnly } = await getMasterKey();
@@ -215,7 +251,7 @@ export async function saveVaultKey(bundle: Bundle, label?: string): Promise<Vaul
       existing.unshift(entry);
       writePersistentEntries(existing);
     }
-    notify();
+    notify('save');
     return meta;
   } finally {
     secretBytes.fill(0);
@@ -264,7 +300,7 @@ export function deleteVaultKey(keyId: string): void {
     /* ignore deletion storage error */
   }
   clearVaultMemo();
-  notify();
+  notify('delete');
 }
 
 /** Cryptographic erasure: removes all vault records, clears the IndexedDB wrapping key, and invalidates runtime caches. */
@@ -287,7 +323,7 @@ export async function wipeVault(): Promise<void> {
     /* ignore */
   }
   clearVaultMemo();
-  notify();
+  notify('wipe');
 }
 
 let vaultInitialized = false;
@@ -298,7 +334,7 @@ export function initBrowserVault(): void {
   window.addEventListener('storage', (e) => {
     if (e.key === VAULT_STORAGE_KEY || e.key === null) {
       clearVaultMemo();
-      notify();
+      notify('sync');
     }
   });
 }
